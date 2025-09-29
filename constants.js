@@ -1,2 +1,3 @@
 // constants.js
 export const ORS_API_KEY = 'eyJvcmciOiI1YjNjZTM1OTc4NTExMTAwMDFjZjYyNDgiLCJpZCI6IjdjZmMyMzVmYmVkYTQ2YzNhMzAwOWZkOTBhMDNiZTM2IiwiaCI6Im11cm11cjY0In0='; 
+export const OPENAI_API_KEY = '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';
