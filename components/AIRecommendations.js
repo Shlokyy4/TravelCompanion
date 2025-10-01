@@ -1,190 +1,213 @@
-// components/AIRecommendations.js
-import React, { useState } from 'react';
-import { View, Text, ScrollView, ActivityIndicator, TouchableOpacity, StyleSheet, Alert } from 'react-native';
-import { TextInput, Button, Card, Paragraph } from 'react-native-paper';
-import { OPENAI_API_KEY } from '../constants'; // ✅ Add your GPT API key here
+import React, { useState, useEffect } from "react";
+import {
+  View,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  ScrollView,
+  ActivityIndicator,
+  Alert,
+} from "react-native";
+import axios from "axios";
+import { GEMINI_API_KEY } from "../constants";
 
 const AIRecommendations = () => {
-  const [budget, setBudget] = useState('');
-  const [days, setDays] = useState('');
-  const [people, setPeople] = useState('');
-  const [transport, setTransport] = useState('');
-  const [location, setLocation] = useState('');
-  const [recommendations, setRecommendations] = useState([]);
-  const [selectedItinerary, setSelectedItinerary] = useState(null);
+  const [budget, setBudget] = useState("");
+  const [people, setPeople] = useState("");
+  const [days, setDays] = useState("");
+  const [transport, setTransport] = useState("");
+  const [destination, setDestination] = useState("");
+  const [recommendation, setRecommendation] = useState("");
   const [loading, setLoading] = useState(false);
+  const [modelName, setModelName] = useState(null);
 
-  // Robust JSON parsing with fallback
-  const safeParseJSON = (text) => {
+  // 🔹 Step 1: Fetch available models once
+  const listGeminiModels = async () => {
     try {
-      const match = text.match(/\[.*\]/s); // Extract JSON array
-      if (match) {
-        const cleaned = match[0].replace(/'/g, '"'); // Replace single quotes
-        return JSON.parse(cleaned);
+      const response = await axios.get(
+        "https://generativelanguage.googleapis.com/v1/models?key=" + GEMINI_API_KEY
+      );
+
+      if (response.data?.models?.length) {
+        // Prefer Flash (faster) else Pro
+        const preferred =
+          response.data.models.find((m) => m.name.includes("flash")) ||
+          response.data.models.find((m) => m.name.includes("pro")) ||
+          response.data.models[0];
+
+        setModelName(preferred.name);
+        console.log("✅ Using Gemini Model:", preferred.name);
+      } else {
+        Alert.alert("Error", "No Gemini models available for this API key.");
       }
-      return [];
-    } catch (err) {
-      console.error('JSON parse error:', err, text);
-      return [];
+    } catch (error) {
+      console.error("Gemini ListModels Error:", error.response?.data || error.message);
+      Alert.alert("Error", "Failed to fetch Gemini models. Check your API key.");
     }
   };
 
-  // Generate recommendations
-  const generateRecommendations = async () => {
-    if (!budget || !days || !people || !transport) {
-      return Alert.alert('Error', 'Please fill in all required fields.');
+  useEffect(() => {
+    listGeminiModels();
+  }, []);
+
+  // 🔹 Step 2: Call Gemini API with selected model
+  const getGeminiRecommendations = async (prompt) => {
+    if (!modelName) {
+      return "No valid Gemini model selected.";
     }
 
-    setLoading(true);
-    setRecommendations([]);
-    setSelectedItinerary(null);
-
-    const prompt = `
-You are a travel AI assistant. Suggest 3-5 places to visit.
-Output format: JSON array [{"place":"Place Name","description":"Short description suitable for budget, group size, transport"}].
-Trip details:
-- Budget: ${budget}
-- Days: ${days}
-- People: ${people}
-- Transport: ${transport}
-- Location: ${location || 'Anywhere'}
-`;
-
     try {
-      const response = await fetch('https://api.openai.com/v1/chat/completions', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${OPENAI_API_KEY}`,
-        },
-        body: JSON.stringify({
-          model: 'gpt-3.5-turbo',
-          messages: [
-            { role: 'system', content: 'You are a travel AI assistant.' },
-            { role: 'user', content: prompt },
+      const response = await axios.post(
+        `https://generativelanguage.googleapis.com/v1/${modelName}:generateContent?key=${GEMINI_API_KEY}`,
+        {
+          contents: [
+            {
+              parts: [{ text: prompt }],
+            },
           ],
-          temperature: 0.7,
-          max_tokens: 500,
-        }),
-      });
+        },
+        {
+          headers: { "Content-Type": "application/json" },
+        }
+      );
 
-      const data = await response.json();
-      const generatedText = data?.choices?.[0]?.message?.content || '';
-      const parsed = safeParseJSON(generatedText);
-
-      if (!parsed.length) {
-        console.warn('GPT returned invalid JSON. Using fallback suggestions.');
-        return setRecommendations([
-          { place: 'Eiffel Tower', description: 'Iconic landmark, suitable for sightseeing within budget.' },
-          { place: 'Louvre Museum', description: 'World-famous art museum, good for cultural experience.' },
-          { place: 'Montmartre', description: 'Charming neighborhood, easy to explore on foot.' },
-        ]);
-      }
-
-      setRecommendations(parsed);
-    } catch (err) {
-      Alert.alert('Error', err.message);
-    } finally {
-      setLoading(false);
+      return (
+        response.data.candidates[0]?.content?.parts[0]?.text ||
+        "No recommendations found."
+      );
+    } catch (error) {
+      console.error("Gemini API Error:", error.response?.data || error.message);
+      return "Error: Could not fetch recommendations.";
     }
   };
 
-  // Generate itinerary for selected place
-  const generateItinerary = async (place) => {
-    setLoading(true);
-    setSelectedItinerary(null);
-
-    const prompt = `
-Create a day-by-day itinerary for visiting ${place}.
-Include transport, activities, estimated costs, and safety tips for solo travelers.
-Trip details:
-- Budget: ${budget}
-- Days: ${days}
-- People: ${people}
-- Transport: ${transport}
-- Location: ${location || 'Anywhere'}
-Format: Plain text.
-`;
-
-    try {
-      const response = await fetch('https://api.openai.com/v1/chat/completions', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${OPENAI_API_KEY}`,
-        },
-        body: JSON.stringify({
-          model: 'gpt-3.5-turbo',
-          messages: [
-            { role: 'system', content: 'You are a travel AI assistant.' },
-            { role: 'user', content: prompt },
-          ],
-          temperature: 0.7,
-          max_tokens: 1000,
-        }),
-      });
-
-      const data = await response.json();
-      const text = data?.choices?.[0]?.message?.content || '';
-      setSelectedItinerary({ place, details: text.trim() });
-    } catch (err) {
-      Alert.alert('Error', err.message);
-    } finally {
-      setLoading(false);
+  // 🔹 Step 3: Handle user request
+  const handleRecommendation = async () => {
+    if (!budget || !people || !days || !transport) {
+      Alert.alert("Missing Info", "Please fill in budget, people, days, and transport.");
+      return;
     }
+
+    const prompt = `Plan a travel itinerary with:
+    - Budget: ${budget}
+    - People: ${people}
+    - Days: ${days}
+    - Transport: ${transport}
+    - Destination: ${destination || "Suggest good options"}
+    
+    Please format the answer clearly with sections for:
+    1. Destination
+    2. Day-by-day Itinerary
+    3. Transport & Accommodation Suggestions
+    4. Estimated Cost Breakdown`;
+
+    setLoading(true);
+    const result = await getGeminiRecommendations(prompt);
+    setRecommendation(result);
+    setLoading(false);
   };
 
   return (
-    <ScrollView style={styles.container}>
-      <Text style={styles.title}>Travel Recommendations</Text>
+    <ScrollView style={{ flex: 1, padding: 20, backgroundColor: "#fff" }}>
+      <Text style={{ fontSize: 22, fontWeight: "bold", marginBottom: 15 }}>
+        AI Travel Recommendations
+      </Text>
 
-      <TextInput label="Budget (e.g., ₹5000)" value={budget} onChangeText={setBudget} style={styles.input} />
-      <TextInput label="Days (e.g., 5)" value={days} onChangeText={setDays} style={styles.input} keyboardType="numeric" />
-      <TextInput label="Number of People" value={people} onChangeText={setPeople} style={styles.input} keyboardType="numeric" />
-      <TextInput label="Mode of Transport" value={transport} onChangeText={setTransport} style={styles.input} />
-      <TextInput label="Desired Location (optional)" value={location} onChangeText={setLocation} style={styles.input} />
+      <TextInput
+        placeholder="Budget"
+        value={budget}
+        onChangeText={setBudget}
+        keyboardType="numeric"
+        style={{
+          borderWidth: 1,
+          padding: 10,
+          marginBottom: 10,
+          borderRadius: 8,
+        }}
+      />
 
-      <Button mode="contained" onPress={generateRecommendations} disabled={loading} style={styles.button}>
-        Get Recommendations
-      </Button>
+      <TextInput
+        placeholder="Number of People"
+        value={people}
+        onChangeText={setPeople}
+        keyboardType="numeric"
+        style={{
+          borderWidth: 1,
+          padding: 10,
+          marginBottom: 10,
+          borderRadius: 8,
+        }}
+      />
 
-      {loading && <ActivityIndicator size="large" color="#1E90FF" style={{ marginVertical: 16 }} />}
+      <TextInput
+        placeholder="Number of Days"
+        value={days}
+        onChangeText={setDays}
+        keyboardType="numeric"
+        style={{
+          borderWidth: 1,
+          padding: 10,
+          marginBottom: 10,
+          borderRadius: 8,
+        }}
+      />
 
-      {recommendations.length > 0 && (
-        <View style={styles.results}>
-          <Text style={styles.subtitle}>Suggested Places:</Text>
-          {recommendations.map((rec, index) => (
-            <TouchableOpacity key={index} onPress={() => generateItinerary(rec.place)}>
-              <Card style={styles.card}>
-                <Card.Title title={rec.place} />
-                <Card.Content>
-                  <Paragraph>{rec.description}</Paragraph>
-                </Card.Content>
-              </Card>
-            </TouchableOpacity>
-          ))}
+      <TextInput
+        placeholder="Mode of Transport (car, bus, train, flight)"
+        value={transport}
+        onChangeText={setTransport}
+        style={{
+          borderWidth: 1,
+          padding: 10,
+          marginBottom: 10,
+          borderRadius: 8,
+        }}
+      />
+
+      <TextInput
+        placeholder="Destination (Optional)"
+        value={destination}
+        onChangeText={setDestination}
+        style={{
+          borderWidth: 1,
+          padding: 10,
+          marginBottom: 20,
+          borderRadius: 8,
+        }}
+      />
+
+      <TouchableOpacity
+        style={{
+          backgroundColor: "#1E90FF",
+          padding: 14,
+          borderRadius: 10,
+          alignItems: "center",
+          marginBottom: 20,
+        }}
+        onPress={handleRecommendation}
+        disabled={loading || !modelName}
+      >
+        {loading ? (
+          <ActivityIndicator color="#fff" />
+        ) : (
+          <Text style={{ color: "#fff", fontWeight: "bold", fontSize: 16 }}>
+            {modelName ? "Get Recommendations" : "Loading Model..."}
+          </Text>
+        )}
+      </TouchableOpacity>
+
+      {recommendation ? (
+        <View style={{ marginTop: 20 }}>
+          <Text
+            style={{ fontSize: 18, fontWeight: "bold", marginBottom: 10 }}
+          >
+            Recommended Itinerary:
+          </Text>
+          <Text style={{ fontSize: 16, lineHeight: 22 }}>{recommendation}</Text>
         </View>
-      )}
-
-      {selectedItinerary && (
-        <View style={styles.itinerary}>
-          <Text style={styles.subtitle}>Itinerary for {selectedItinerary.place}:</Text>
-          <Text>{selectedItinerary.details}</Text>
-        </View>
-      )}
+      ) : null}
     </ScrollView>
   );
 };
-
-const styles = StyleSheet.create({
-  container: { flex: 1, padding: 16, backgroundColor: '#fff' },
-  title: { fontSize: 24, fontWeight: 'bold', marginBottom: 16 },
-  input: { marginBottom: 12, backgroundColor: '#f2f2f2' },
-  button: { marginVertical: 12 },
-  subtitle: { fontSize: 18, fontWeight: 'bold', marginVertical: 8 },
-  card: { marginBottom: 12 },
-  results: { marginTop: 16 },
-  itinerary: { marginTop: 16, padding: 12, borderWidth: 1, borderColor: '#ddd', borderRadius: 10 },
-});
 
 export default AIRecommendations;
